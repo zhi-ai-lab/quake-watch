@@ -24,20 +24,33 @@ by a webhook only when an event matches the owner's own rules.
 
 ## Data sources
 
-| Source | Type | Role | Notes |
-| --- | --- | --- | --- |
-| EMSC SeismicPortal `wss://www.seismicportal.eu/standing_order/websocket` | WebSocket push | Fast, global | Near real-time. CC BY 4.0, attribute EMSC. |
-| P2P地震情報 `wss://api.p2pquake.net/v2/ws` | WebSocket push | Fast, Japan (JMA relay incl. Earthquake Early Warning, tsunami) | Free, no registration. Max 2 WS connections per IP. REST: `/history` 60 req/min, `/jma` 10 req/min. Spec says no guarantee and not recommended as a sole warning system. |
-| USGS GeoJSON feeds `https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php` | Poll (feeds update ~1/min) | Verification, global | Non-US events are published ~20 min after origin on average (USGS's own figure). |
-| USGS FDSN `https://earthquake.usgs.gov/fdsnws/event/1/` | Query API | Backfill / verification | Public domain. |
-| GeoNet NZ `https://api.geonet.org.nz/` | Poll + CAP feed | Verification, New Zealand | CC BY 3.0 NZ. |
-| Geoscience Australia WFS (`earthquakes.ga.gov.au/geoserver/earthquakes/wfs?service=WFS&request=GetFeature&typeNames=earthquakes:earthquakes_seven_days&outputFormat=application/json`) | Poll | Verification, Australia | Undocumented endpoint. Filter out placeholder rows dated 2100. |
-| PTWC Atom/CAP feeds | Poll | Official tsunami bulletins, Pacific/Indian Ocean | |
-| BoM state warning RSS (e.g. `IDZ00054.warnings_nsw.xml`) | Poll, **opt-in** | Official Australian tsunami warnings | Personal, non-commercial use only, with attribution. |
+No free source gives second-level alerts worldwide. The fastest free global catalogues publish about
+3–6 minutes after origin. Second-level data exists only for regional early warning (Japan, China) via
+unofficial relays. Latencies below were measured on 18–19 Dec 2026 from small samples (one ~17-minute
+WebSocket session plus catalogue history); the running watcher should log each source's first-arrival
+time for about a week before priorities are fixed.
 
-Not used: USGS ShakeAlert (requires a licence). Australia currently has no earthquake early warning system.
-Other candidate push relays (e.g. Wolfx, CWA Taiwan, BMKG Indonesia, GFZ GEOFON) may be added as optional sources
-once their terms and latency are verified.
+| Source | Type | Role | Measured latency (origin → available) | Limits / terms |
+| --- | --- | --- | --- | --- |
+| P2P地震情報 `wss://api.p2pquake.net/v2/ws` | WebSocket push | Primary, Japan (JMA relay: EEW, quake info, tsunami) | EEW ~29 s (1 case, M7.1 Kuril); JMA quake info ~3 min; relay adds ~1 s | Max 2 WS per IP; REST `/history` 60/min, `/jma` 10/min. Free, commercial OK. Unofficial, no guarantee, no redundant servers. |
+| Wolfx `all_eew` WebSocket | WebSocket push | Backup for Japan; China (CENC quake info + EEW) | JMA reports same second as P2P; CENC domestic median ~5.7 min, overseas large quakes 20–30 min | Unofficial. Commercial use OK, but redistributing JMA EEW as a standalone feed needs permission. No Taiwan feed currently. |
+| GFZ GEOFON FDSN/RSS | Poll every 60 s | Fast global | Median ~6.0 min (40 events M≥4.5) | Official FAQ: at most 1 query/min, faster polling can get the IP blocked. CC BY 4.0. |
+| Geoscience Australia WFS (`earthquakes.ga.gov.au/geoserver/earthquakes/wfs?service=WFS&request=GetFeature&typeNames=earthquakes:earthquakes_seven_days&outputFormat=application/json`) | Poll every 60 s | Fast global + Australia | Median ~5.2 min (37 events M≥4.5), but one M5.0 was still missing after 20 min | Undocumented endpoint; filter placeholder rows dated 2100. Rate limit unknown. |
+| EMSC SeismicPortal `wss://www.seismicportal.eu/standing_order/websocket` | WebSocket push | Global supplement | Push arrives 2–3 s after EMSC's update, but events were created 8.5–22 min after origin | Also pushes updates to old events (filter by origin time). CC BY 4.0. |
+| GeoNet NZ `https://api.geonet.org.nz/` | Poll every 60 s | New Zealand | Automatic solutions ~1–3 min | Filter `quality=deleted`. CC BY 3.0 NZ. |
+| Taiwan CWA open data | Poll every 60 s, optional | Taiwan | Reports 2.4–9.3 min | Needs a free authorisation key (env var). |
+| USGS GeoJSON feeds / FDSN `https://earthquake.usgs.gov/fdsnws/event/1/` | Poll every 60 s | Verification only | Median ~20.3 min outside the US (matches USGS's own figure) | Public domain. |
+| PTWC / NTWC Atom/CAP | Poll every 60 s | Official tsunami bulletins | ~11–14 min | Relay bulletin conclusions only. |
+| BoM / JATWC state warning RSS (e.g. `IDZ00054.warnings_nsw.xml`) | Poll every 2–5 min, **opt-in** | Official Australian tsunami warnings | ~12 min (1 sample) | Personal, non-commercial use only, with attribution. |
+
+Not used: USGS ShakeAlert (licence required); Indonesia BMKG (old endpoint dead, new JSON lacks publish
+time, 60 req/min/IP); Philippines PHIVOLCS (no API). Australia has no earthquake early warning system.
+
+### Scheduling
+
+The 1-second loop is local only: check connections, process received messages, and decide which poller
+is due. No source is requested every second. WebSockets (P2P, Wolfx, EMSC) stay connected with
+exponential-backoff reconnects.
 
 ## Architecture
 
@@ -57,9 +70,9 @@ status (preliminary|reviewed|deleted), verified (bool), updated_at, raw`
 
 ### Dedupe and verification
 
-- Merge records from different sources when origin time is within ±60 s, distance ≤ 100 km and magnitudes are close.
+- Within a source, dedupe by its event ID. Across sources, merge when origin time is within ±90 s, epicentres within 150 km (250 km for M≥7) and magnitudes within 1.0.
 - Keep every per-source record under one merged event.
-- Mark `verified` once USGS or the responsible official agency (GA, GeoNet, JMA) confirms.
+- Mark `verified` once USGS, or a reviewed GA / GeoNet / JMA record, matches. Mark `unconfirmed` if nothing official matches within a configurable window (default 2 h).
 - Send an **update** alert when magnitude or location changes materially, and a **retraction** if the event is deleted.
 
 ### Config (`config.example.yaml`)
