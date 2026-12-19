@@ -5,7 +5,8 @@ Each person runs and configures their own copy. There are no subscribers and no 
 It is designed so that a personal AI assistant can install it, keep it healthy, and get woken
 by a webhook only when an event matches the owner's own rules.
 
-> **Status:** specification only. No code yet. This README is the build spec.
+> **Status:** implemented (v0.1.0, 2026-12-19). All sources below are wired
+> up; see "Verified live" and "Limitations" for what was actually observed.
 >
 > **Not an official warning system.** Earthquakes cannot be predicted. Always follow your national
 > warning agency. Data sources below give no delivery guarantee.
@@ -115,26 +116,77 @@ Regions: circle, bbox, or polygon. Longitude ranges may cross the antimeridian.
 - WAL-mode SQLite; daily prune of rows older than 30 days.
 - Logs to stdout and a rotating file. Low CPU when idle.
 
-## Install (target)
+## Install
 
 ```bash
 git clone https://github.com/zhi-ai-lab/quake-watch && cd quake-watch
 python3 -m venv .venv && . .venv/bin/activate && pip install .
 cp config.example.yaml config.yaml   # edit your rules
-export QUAKE_WATCH_WEBHOOK_SECRET=...   # never commit this
+export QUAKE_WATCH_WEBHOOK_SECRET=...   # only if webhooks are configured; never commit this
 quake-watch check-config && quake-watch test-alert
 quake-watch run
 ```
 
-Run it as a service with `deploy/quake-watch.service` (systemd), or `scripts/run-forever.sh` where systemd is unavailable.
+Run it as a service with `deploy/quake-watch.service` (systemd; adjust the
+paths), or `scripts/run-forever.sh` where systemd is unavailable.
+`config.yaml`, the SQLite database and logs are git-ignored and stay local.
+
+Local API (127.0.0.1 only): `GET /api/health` (per-source state, lag, last
+error), `GET /api/events?since=<ISO8601>&min_mag=<float>`,
+`GET /api/alerts?since_id=<id>` (alert outbox, for polling assistants).
+
+Only events fresher than `alert_max_age_hours` (default 2) alert, so the
+first start does not replay backfill. Everything is still stored for
+30 days. `quiet_hours` suppresses earthquake alerts (tsunami bulletins
+always alert); suppressed alerts are recorded but not dispatched.
+
+## Notification with Muse
+
+On the owner's Muse VM the watcher runs under `scripts/run-forever.sh`
+supervised by a Muse **hook** (`quake-watch-alerts`, polls every 60 s):
+the hook checks `/api/health` (restarting the watcher if it is down — the
+hook environment carries the VM's proxy setup, which a systemd unit does
+not), then checks `/api/alerts?since_id=<last seen>` and wakes the agent
+only when a rule matched. The agent relays magnitude, place, depth, local
+time and verified/preliminary status to the owner in the main chat.
+End-to-end verified 2026-12-19 with `quake-watch test-alert` (one clearly
+labelled synthetic alert). Any other assistant framework can do the same
+outbox poll, or receive the HMAC-signed webhook instead.
+
+## Verified live (2026-12-19, Sydney)
+
+- Pollers GFZ RSS, GA WFS, GeoNet, USGS, PTWC, NTWC: all `ok`, real events
+  stored (219 source records / 197 merged events in the first minutes).
+- WebSockets P2P地震情報, Wolfx `all_eew`, EMSC SeismicPortal: connected
+  (Wolfx heartbeat/messages received; no Japan/EMSC event happened to fire
+  during the smoke window, so event parsing for those is fixture-tested,
+  not live-event-verified).
+- A real M7.1 Kuril Islands event (2026-12-18 12:54 UTC) was merged across
+  USGS/GFZ/GA and matched `big-pacific`; a fresh PTWC tsunami information
+  statement matched `tsunami`. Webhook HMAC verified by a local listener.
+- `pytest` 17 passed, `ruff` clean.
+
+## Limitations
+
+- GFZ FDSN text endpoint returned 502 during development, so GFZ uses the
+  RSS bulletin (`geofon.gfz.de/eqinfo/list.php?fmt=rss`, ≤1 query/min).
+- GA WFS timestamps are labelled `Z` but are actually AEST (UTC+10);
+  verified against USGS/CENC origin times and corrected in the parser.
+- Taiwan CWA needs a free `CWA_API_KEY`; without it the source is
+  `disabled` (parser is fixture-shaped, not live-verified).
+- BoM is opt-in (`sources.bom.enabled`) and off by default.
+- EEW (P2P code 556 / Wolfx) parsing is tolerant but only fixture-tested;
+  no EEW fired during the smoke test.
+- Alert latency is bounded by the sources (see table) plus, for the Muse
+  hook path, up to ~60 s of poll interval. Not an official warning system.
 
 ## For AI assistants
 
-`AGENTS.md` (to be written) will cover: installing, editing rules from the owner's plain-language request,
-checking `/api/health`, verifying webhook signatures, and how to word an alert to the owner
-(magnitude, place, depth, local time, verified or preliminary, link to the official page).
+See `AGENTS.md`: installing, editing rules from the owner's plain-language
+request, checking `/api/health`, verifying webhook signatures, and how to
+word an alert to the owner.
 
-## Repository layout (target)
+## Repository layout
 
 ```
 quake_watch/        sources/, model.py, merge.py, rules.py, store.py, webhook.py, api.py, cli.py
