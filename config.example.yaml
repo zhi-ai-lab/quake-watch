@@ -1,0 +1,31 @@
+# quake-watch example configuration. Copy to config.yaml and edit.
+# No secrets in this file: webhook secrets come from environment variables.
+database: quake-watch.db
+api:
+  host: 127.0.0.1
+  port: 8765
+# Only alert on events whose origin time is this fresh (avoids backfill spam
+# on first start). Tsunami bulletins use their updated time.
+alert_max_age_hours: 2
+unconfirmed_after_hours: 2
+quiet_hours: null        # e.g. "23:00-07:00" (tsunami bulletins still alert)
+timezone: Australia/Sydney
+rules:
+  - name: near-home
+    region: { type: circle, lat: -33.87, lon: 151.21, radius_km: 300 }
+    min_magnitude: 4.0
+    max_depth_km: 70
+    sources: [emsc, usgs, ga]
+    require_verified: false
+  - name: big-pacific
+    region: { type: bbox, min_lat: -60, max_lat: 60, min_lon: 100, max_lon: -70 }
+    min_magnitude: 7.0
+  - name: tsunami
+    type: tsunami_bulletin
+    sources: [ptwc]      # add bom only if you accept its personal-use terms
+webhooks:
+  - url: http://127.0.0.1:9000/hook
+    secret_env: QUAKE_WATCH_WEBHOOK_SECRET
+sources:
+  bom:
+    enabled: false       # opt-in: BoM data is personal, non-commercial use only
