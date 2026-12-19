@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<id>urn:uuid:x</id><title>TSUNAMI INFORMATION STATEMENT NUMBER 1</title>
+<updated>2026-12-18T22:42:32Z</updated>
+<entry><title>ABOUT 16 MILES EAST OF GUGUAN</title>
+<id>urn:uuid:entry1</id><updated>2026-12-18T22:42:32Z</updated>
+<summary>No tsunami threat.</summary>
+<link rel="alternate" href="https://www.tsunami.gov/events/PHEB/1"/></entry>
+</feed>
