@@ -1,0 +1,20 @@
+[Unit]
+Description=quake-watch earthquake and tsunami alert watcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust these three paths to your install location.
+WorkingDirectory=/opt/quake-watch
+ExecStart=/opt/quake-watch/.venv/bin/quake-watch --config /opt/quake-watch/config.yaml run
+# Environment=QUAKE_WATCH_WEBHOOK_SECRET=...   # prefer an EnvironmentFile with 0600 perms
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=300
+StartLimitBurst=10
+TimeoutStopSec=10
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
